@@ -762,7 +762,7 @@ function renderChart(m) {
   const targetData = [];
   const floorData = [];
 
-  const maxDays = m.config.MAX_PREGOES || 10;
+  const maxDays = Math.max(m.config.MAX_PREGOES || 10, (m.historico || []).length);
   const metaAlvo = m.config.META_FINANCEIRA;
   const pisoAlvo = m.config.PISO_DRAWDOWN;
 
@@ -797,8 +797,13 @@ function renderChart(m) {
     chartInstance.destroy();
   }
 
-  const yMin = currentChartMode === 'operacional' ? -600 : -3000;
-  const yMax = currentChartMode === 'operacional' ? 1600 : 1600;
+  const allValues = [...barData.filter(v => v !== null), ...lineData.filter(v => v !== null)];
+  const minVal = allValues.length ? Math.min(...allValues) : 0;
+  const maxVal = allValues.length ? Math.max(...allValues) : 0;
+  const yMin = currentChartMode === 'operacional'
+    ? Math.min(-600, Math.floor(minVal / 100) * 100 - 100)
+    : Math.min(-3000, Math.floor(minVal / 100) * 100 - 100);
+  const yMax = Math.max(1600, Math.ceil(maxVal / 100) * 100 + 100);
 
   const datasets = [
     {
@@ -808,7 +813,7 @@ function renderChart(m) {
       backgroundColor: barColors,
       borderRadius: 6,
       borderSkipped: false,
-      barThickness: 28,
+      maxBarThickness: 28,
       order: 2
     },
     {

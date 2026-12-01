@@ -13,6 +13,15 @@ Todo dia o mercado se comporta da mesma maneira, abre, aumenta a volatilidade at
 
 
 
+## v2.5.1 — 2026-12-01 (Correção: Gráfico Dinâmico Além de 10 Pregões)
+
+### 📊 Evolução do Teste (`web/app.js`, `web/index.html`)
+- **Eixo X Dinâmico no Gráfico (`renderChart`):** Removido o teto fixo de 10 colunas (`MAX_PREGOES`) na renderização do gráfico combinado. Agora o gráfico expande automaticamente (`Math.max(MAX_PREGOES, historico.length)`) para exibir 13 ou mais pregões sem truncar os dados.
+- **Escala Y e Largura de Barras Adaptativas:** Ajustada a escala vertical (`yMin`/`yMax`) e `maxBarThickness` para acomodar valores e séries maiores sem cortes visuais.
+- **Cache-Buster:** Atualizada a referência de `app.js` para `v=2.5.1` em `web/index.html`.
+
+---
+
 ## v2.5 — 2026-11-26 (Sessão: Sincronização Integral dos 10 Pregões via Extrato Oficial & Correção de Prioridade de P&L)
 
 ### 🛡️ Sincronização Canônica dos 10 Pregões (`web/app.js`, `dados_avaliacao.json`, `web/calculations.js`, `web/index.html`)
