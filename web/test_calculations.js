@@ -1,4 +1,4 @@
-import { calculateMetrics, checkAssimetriaLote, formatCurrency, parseProfitCSV, calculateRiskTiers, isPregaoConsolidado, PLANO_DE_TRADE_PADRAO, gerarPromptAuditoriaMD, parseRetornoAuditoriaIA } from './calculations.js';
+import { calculateMetrics, checkAssimetriaLote, formatCurrency, parseProfitCSV, calculateRiskTiers, isPregaoConsolidado, getLocalDateIso, PLANO_DE_TRADE_PADRAO, gerarPromptAuditoriaMD, parseRetornoAuditoriaIA } from './calculations.js';
 import fs from 'fs';
 
 console.log("=== TESTE 1: DADOS REAIS AUDITADOS (DIAS 1 E 2) ===");
@@ -185,6 +185,45 @@ console.log("Líquido extraído:", parsedModerno?.pregoes[0]?.resultadoLiquido, 
 console.log("Pontos extraídos:", parsedModerno?.pregoes[0]?.pontos, "Esperado: -139");
 if (parsedModerno?.pregoes?.length !== 1 || Math.abs(parsedModerno.pregoes[0].resultadoLiquido - (-159.15)) > 0.05) {
   throw new Error("Falha no Teste 12: Parser de CSV moderno do Profit.");
+}
+
+// Teste 13: Regra de consolidação por horário de upload e data local (sem UTC off-by-one)
+console.log("\n=== TESTE 13: CONSOLIDAÇÃO POR HORÁRIO DE UPLOAD & DATA LOCAL ===");
+const upload23hBRT = new Date(2026, 11, 4, 23, 30, 0); // 04/12/2026 23:30 local
+const localIso = getLocalDateIso(upload23hBRT);
+console.log("getLocalDateIso às 23h30:", localIso, "(Esperado: 2026-12-04)");
+if (localIso !== "2026-12-04") {
+  throw new Error("Falha no Teste 13: getLocalDateIso deslocado.");
+}
+
+const uploadAntes18 = new Date(2026, 11, 4, 14, 30, 0);
+const uploadApos18 = new Date(2026, 11, 4, 18, 0, 1);
+const uploadDiaSeguinte = new Date(2026, 11, 5, 9, 0, 0);
+if (isPregaoConsolidado("2026-12-04", uploadAntes18) !== false) {
+  throw new Error("Falha no Teste 13: upload antes das 18h não pode consolidar.");
+}
+if (isPregaoConsolidado("2026-12-04", uploadApos18) !== true) {
+  throw new Error("Falha no Teste 13: upload após 18h deve consolidar.");
+}
+if (isPregaoConsolidado("2026-12-04", uploadDiaSeguinte) !== true) {
+  throw new Error("Falha no Teste 13: upload em dia posterior deve consolidar.");
+}
+
+const dezPregoesAberto = Array.from({ length: 10 }, (_, idx) => ({
+  id: `pregao-2026-11-${String(idx + 1).padStart(2, '0')}`,
+  data: `2026-11-${String(idx + 1).padStart(2, '0')}`,
+  contratos: 2,
+  tradesVencedores: 1,
+  tradesPerdedores: 0,
+  pontos: 100,
+  resultadoBruto: 40,
+  taxas: 1,
+  resultadoLiquido: 39,
+  consolidado: idx < 9
+}));
+const metricsAberto = calculateMetrics(dezPregoesAberto);
+if (metricsAberto.estourouPrazo !== false) {
+  throw new Error("Falha no Teste 13: pregão 10 com consolidado=false deve permanecer em aberto.");
 }
 
 console.log("\n>>> TODOS OS TESTES PASSARAM COM SUCESSO! <<<");

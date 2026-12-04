@@ -93,6 +93,9 @@
 
       <!-- Ações e Status -->
       <div class="flex flex-wrap items-center gap-2">
+        <span id="cloudSyncBadge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono bg-slate-800 text-slate-400 border border-slate-700" title="Verificando conexão com banco em nuvem">
+          <span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span><span>Nuvem...</span>
+        </span>
         <div id="statusBadge" class="px-3 py-1.5 rounded-full text-xs font-semibold uppercase tracking-wider border bg-slate-800 text-slate-300 border-slate-700">
           Carregando...
         </div>
@@ -775,7 +778,7 @@
   </div>
 
   <!-- Script Principal Modular (ES Modules) -->
-  <script type="module" src="./app.js?v=2.5.1"></script>
+  <script type="module" src="./app.js?v=2.6.0"></script>
 
   <script>
     document.addEventListener('DOMContentLoaded', () => {

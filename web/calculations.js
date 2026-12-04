@@ -30,22 +30,33 @@ export function fromCents(cents) {
 }
 
 /**
- * Verifica se um pregão está consolidado (fechamento oficial da B3)
- * Um pregão é consolidado se for de data anterior à data de referência (hoje),
- * ou se for do dia de hoje após o encerramento oficial da B3 (18:00).
+ * Retorna a data local no formato YYYY-MM-DD (evita deslocamento UTC após 21h BRT)
+ * @param {Date} date Objeto Date de referência (padrão: agora)
+ * @returns {string}
+ */
+export function getLocalDateIso(date = new Date()) {
+  const ref = date instanceof Date && !isNaN(date.getTime()) ? date : new Date();
+  const ano = ref.getFullYear();
+  const mes = String(ref.getMonth() + 1).padStart(2, '0');
+  const dia = String(ref.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
+}
+
+/**
+ * Verifica se um upload/salvamento feito em `dataReferencia` consolida o pregão `dataIso`.
+ * Um pregão só é consolidado se o envio ocorrer após o encerramento oficial da B3 (18:00)
+ * daquele dia (ou em data posterior).
  * @param {string} dataIso Data no formato YYYY-MM-DD
- * @param {Date} dataReferencia Objeto Date de referência (padrão: agora)
+ * @param {Date} dataReferencia Objeto Date do momento do upload (padrão: agora)
  * @returns {boolean}
  */
 export function isPregaoConsolidado(dataIso, dataReferencia = new Date()) {
   if (!dataIso) return false;
-  const anoRef = dataReferencia.getFullYear();
-  const mesRef = String(dataReferencia.getMonth() + 1).padStart(2, '0');
-  const diaRef = String(dataReferencia.getDate()).padStart(2, '0');
-  const hojeStr = `${anoRef}-${mesRef}-${diaRef}`;
+  const ref = dataReferencia instanceof Date && !isNaN(dataReferencia.getTime()) ? dataReferencia : new Date();
+  const hojeStr = getLocalDateIso(ref);
 
   if (dataIso < hojeStr) return true;
-  if (dataIso === hojeStr && dataReferencia.getHours() >= 18) return true;
+  if (dataIso === hojeStr && ref.getHours() >= 18) return true;
   return false;
 }
 
@@ -206,7 +217,7 @@ export function calculateMetrics(pregoes = [], customConfig = {}, diasSemOperaca
   const cumpriuTaxaPositivos = taxaDiasPositivos >= cfg.MIN_TAXA_POSITIVOS;
   const rompeuPiso = saldoReal <= cfg.PISO_DRAWDOWN;
   const ultimoPregao = pregoes[pregoes.length - 1];
-  const isHojeAberto = ultimoPregao ? (!ultimoPregao.consolidado && !isPregaoConsolidado(ultimoPregao.data)) : false;
+  const isHojeAberto = ultimoPregao ? !ultimoPregao.consolidado : false;
   const estourouPrazo = total > cfg.MAX_PREGOES || (total === cfg.MAX_PREGOES && !isHojeAberto);
 
   if (rompeuPiso) {

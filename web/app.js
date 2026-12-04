@@ -3,7 +3,7 @@
  * Versão MVP PropFirmTradeCoach com Calendário Oficial 3 Estrelas
  */
 
-import { CONFIG, calculateMetrics, checkAssimetriaLote, formatCurrency, formatPercent, parseProfitCSV, calculateRiskTiers, isPregaoConsolidado, PLANO_DE_TRADE_PADRAO, gerarPromptAuditoriaMD, parseRetornoAuditoriaIA } from './calculations.js';
+import { CONFIG, calculateMetrics, checkAssimetriaLote, formatCurrency, formatPercent, parseProfitCSV, calculateRiskTiers, isPregaoConsolidado, getLocalDateIso, PLANO_DE_TRADE_PADRAO, gerarPromptAuditoriaMD, parseRetornoAuditoriaIA } from './calculations.js';
 
 const STORAGE_KEY = 'euroinvest_avaliacao_data_v1';
 
@@ -119,6 +119,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   renderRadarEventos();
   verificarLembreteImportacao();
   renderApp();
+  await syncFromCloud();
 });
 
 /**
@@ -493,19 +494,23 @@ function loadData() {
           }
         }
 
-        // Garante marcação correta de consolidação (pregão de hoje antes das 18h nunca é travado)
-        const hojeStr = new Date().toISOString().split('T')[0];
+        // Preserva consolidação apenas quando confirmada por upload pós-18h (ou histórico oficial auditado).
+        // Pregões não-auditados gravados sem `ultimoUploadEm` pela regra antiga são destravados para reconciliação.
+        const auditedDates = new Set(AUDITED_INITIAL_PREGOES.map(a => a.data));
         appData.pregoes.forEach(p => {
-          if (p.data === hojeStr) {
-            p.consolidado = isPregaoConsolidado(p.data);
+          if (auditedDates.has(p.data)) {
+            return;
+          }
+          if (!p.ultimoUploadEm) {
+            p.consolidado = false;
           } else {
-            p.consolidado = p.consolidado || isPregaoConsolidado(p.data);
+            p.consolidado = Boolean(p.consolidado);
           }
         });
 
         // Ordena cronologicamente
         appData.pregoes.sort((a, b) => a.data.localeCompare(b.data));
-        saveData();
+        saveLocalOnly();
         return;
       }
     } catch (e) {
@@ -516,11 +521,107 @@ function loadData() {
   // Inicialização padrão com histórico oficial
   appData.pregoes = JSON.parse(JSON.stringify(AUDITED_INITIAL_PREGOES));
   appData.diasSemOperacao = [];
-  saveData();
+  saveLocalOnly();
+}
+
+function saveLocalOnly() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(appData, null, 2));
+}
+
+function updateCloudBadge(status, detail = '') {
+  const badge = document.getElementById('cloudSyncBadge');
+  if (!badge) return;
+
+  if (status === 'synced') {
+    badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono bg-emerald-950/60 text-emerald-300 border border-emerald-700/60';
+    badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span><span>Nuvem OK</span>';
+    badge.title = detail || 'Sincronizado com o banco único na nuvem';
+  } else if (status === 'syncing') {
+    badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono bg-sky-950/60 text-sky-300 border border-sky-700/60';
+    badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse"></span><span>Sincronizando...</span>';
+    badge.title = detail || 'Sincronizando com o banco na nuvem';
+  } else if (status === 'error') {
+    badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono bg-red-950/60 text-red-300 border border-red-700/60';
+    badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-red-400"></span><span>Erro Nuvem</span>';
+    badge.title = detail || 'Falha ao sincronizar com a nuvem (salvo localmente)';
+  } else {
+    badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono bg-amber-950/60 text-amber-300 border border-amber-700/60';
+    badge.innerHTML = '<span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span><span>Cache Local</span>';
+    badge.title = detail || 'Operando apenas em cache local (configure o Upstash Redis na Vercel)';
+  }
+}
+
+async function pushToCloud() {
+  updateCloudBadge('syncing');
+  try {
+    const resp = await fetch('/api/avaliacao', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(appData)
+    });
+    if (!resp.ok) {
+      updateCloudBadge('error', `HTTP ${resp.status} ao salvar na nuvem`);
+      return false;
+    }
+    const resJson = await resp.json();
+    if (!resJson.configured) {
+      updateCloudBadge('local', resJson.error);
+      return false;
+    }
+    if (!resJson.ok) {
+      updateCloudBadge('error', resJson.error);
+      return false;
+    }
+    updateCloudBadge('synced', `Sincronizado em ${new Date().toLocaleTimeString('pt-BR')}`);
+    return true;
+  } catch (err) {
+    updateCloudBadge('local', 'Sem conexão com /api/avaliacao (modo offline/local)');
+    return false;
+  }
+}
+
+async function syncFromCloud() {
+  updateCloudBadge('syncing');
+  try {
+    const resp = await fetch('/api/avaliacao', { cache: 'no-store' });
+    if (!resp.ok) {
+      updateCloudBadge('error', `HTTP ${resp.status} ao ler da nuvem`);
+      return;
+    }
+    const resJson = await resp.json();
+    if (!resJson.configured) {
+      updateCloudBadge('local', resJson.error);
+      return;
+    }
+    if (!resJson.ok) {
+      updateCloudBadge('error', resJson.error);
+      return;
+    }
+
+    if (resJson.data && Array.isArray(resJson.data.pregoes) && resJson.data.pregoes.length > 0) {
+      appData = {
+        ...appData,
+        ...resJson.data,
+        meta: { ...appData.meta, ...(resJson.data.meta || {}) },
+        diasSemOperacao: Array.isArray(resJson.data.diasSemOperacao) ? resJson.data.diasSemOperacao : [],
+        planoTrade: resJson.data.planoTrade || appData.planoTrade || { ...PLANO_DE_TRADE_PADRAO }
+      };
+      appData.pregoes.sort((a, b) => a.data.localeCompare(b.data));
+      saveLocalOnly();
+      renderApp();
+      updateCloudBadge('synced', `Carregado da nuvem (${appData.pregoes.length} pregões)`);
+    } else {
+      // Banco na nuvem vazio na primeira execução: semeia com os dados atuais
+      await pushToCloud();
+    }
+  } catch (err) {
+    updateCloudBadge('local', 'Sem conexão com /api/avaliacao (modo offline/local)');
+  }
 }
 
 function saveData() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(appData, null, 2));
+  saveLocalOnly();
+  void pushToCloud();
 }
 
 /**
@@ -948,7 +1049,7 @@ function renderHistoryTable(m) {
     const isGain = dia.resultadoLiquido >= 0;
     const badgeColor = isGain ? 'text-emerald-400 bg-emerald-950/40 border-emerald-800' : 'text-red-400 bg-red-950/40 border-red-800';
     const sign = isGain ? '+' : '';
-    const isConsolidado = dia.consolidado || isPregaoConsolidado(dia.data);
+    const isConsolidado = Boolean(dia.consolidado);
 
     let scoreBadge = `<button onclick="window.openAuditoriaModal('${dia.id}')" class="px-2 py-0.5 rounded text-[11px] font-mono bg-indigo-950/60 hover:bg-indigo-900/70 text-indigo-300 border border-indigo-800 transition-colors" title="Submeter à IA para obter Score">🤖 Auditar</button>`;
     if (dia.scoreComportamental !== undefined && dia.scoreComportamental !== null) {
@@ -980,7 +1081,7 @@ function renderHistoryTable(m) {
             <span>${formatDateBR(dia.data)}</span>
             ${isConsolidado 
               ? '<span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-950/60 text-emerald-300 border border-emerald-800/60">Fechado</span>' 
-              : '<span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-950/60 text-amber-300 border border-amber-800/60" title="Pregão ativo hoje: dados sendo computados em tempo real, aberto para novas importações até 18h">Parcial (Em Aberto)</span>'}
+              : '<span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-950/60 text-amber-300 border border-amber-800/60" title="Pregão em aberto: aguardando upload pós-fechamento (após 18h) para consolidação">Parcial (Em Aberto)</span>'}
           </div>
         </td>
         <td class="py-3 px-4 text-xs font-mono text-slate-400">${dia.tradesVencedores}W / ${dia.tradesPerdedores}L</td>
@@ -1117,7 +1218,7 @@ function handleFormSubmit() {
   const existingIndex = appData.pregoes.findIndex(p => p.data === data && p.id !== editingPregaoId);
   if (existingIndex !== -1) {
     const existingPregao = appData.pregoes[existingIndex];
-    if (existingPregao && (existingPregao.consolidado || isPregaoConsolidado(existingPregao.data))) {
+    if (existingPregao && existingPregao.consolidado) {
       alert(`O pregão de ${formatDateBR(data)} já foi encerrado e consolidado após o fechamento da B3. Registros consolidados são imutáveis.`);
       return;
     }
@@ -1146,6 +1247,7 @@ function handleFormSubmit() {
     analise
   });
 
+  const agora = new Date();
   const pregaoObj = {
     id: editingPregaoId || `pregao-${data}`,
     data,
@@ -1165,7 +1267,8 @@ function handleFormSubmit() {
     assimetriaLote: hasAssimetria,
     analiseEstrategica: analise,
     parecerCoach: parecerGerado,
-    consolidado: isPregaoConsolidado(data)
+    consolidado: isPregaoConsolidado(data, agora),
+    ultimoUploadEm: agora.toISOString()
   };
 
   if (editingPregaoId) {
@@ -1397,7 +1500,7 @@ window.baixarDossierAtual = function() {
   if (!textarea) return;
 
   const escopo = select ? select.value : 'consolidado';
-  let nomeArquivo = `dossie_consolidado_euroinvest_${new Date().toISOString().split('T')[0]}.md`;
+  let nomeArquivo = `dossie_consolidado_euroinvest_${getLocalDateIso()}.md`;
   if (escopo !== 'consolidado') {
     const pregao = appData.pregoes.find(p => p.id === escopo);
     if (pregao) nomeArquivo = `auditoria_pregao_${pregao.data}.md`;
@@ -1432,7 +1535,7 @@ window.editPregao = function(id) {
   const dia = appData.pregoes.find(p => p.id === id);
   if (!dia) return;
 
-  if (dia.consolidado || isPregaoConsolidado(dia.data)) {
+  if (dia.consolidado) {
     alert(`O pregão de ${formatDateBR(dia.data)} já foi encerrado e consolidado após o fechamento da B3. Registros consolidados são imutáveis.`);
     return;
   }
@@ -1460,7 +1563,7 @@ window.deletePregao = function(id) {
   const dia = appData.pregoes.find(p => p.id === id);
   if (!dia) return;
 
-  if (dia.consolidado || isPregaoConsolidado(dia.data)) {
+  if (dia.consolidado) {
     alert(`O pregão de ${formatDateBR(dia.data)} já foi encerrado e consolidado após o fechamento da B3. Não é permitida a exclusão de pregões oficiais.`);
     return;
   }
@@ -1706,14 +1809,13 @@ window.processarTextoCsv = function() {
 window.confirmarImportacaoCsv = function() {
   if (!stagedImportResult || !stagedImportResult.pregoes) return;
 
-  const hojeStr = new Date().toISOString().split('T')[0];
+  const agora = new Date();
+  const uploadIso = agora.toISOString();
 
-  // Mapa com todos os pregões existentes (preservação cumulativa estrita)
+  // Mapa com todos os pregões existentes (preserva apenas travamento já confirmado pós-18h)
   const mapaPregoes = new Map();
   for (const p of appData.pregoes) {
-    const isHoje = p.data === hojeStr;
-    const isConsolidado = !isHoje && (p.consolidado || isPregaoConsolidado(p.data));
-    mapaPregoes.set(p.data, { ...p, consolidado: isConsolidado });
+    mapaPregoes.set(p.data, { ...p, consolidado: Boolean(p.consolidado) });
   }
 
   let novosAdicionados = 0;
@@ -1722,12 +1824,11 @@ window.confirmarImportacaoCsv = function() {
 
   for (const imp of stagedImportResult.pregoes) {
     const existente = mapaPregoes.get(imp.data);
-    const deveConsolidar = isPregaoConsolidado(imp.data);
-    const isHoje = imp.data === hojeStr;
+    const deveConsolidar = isPregaoConsolidado(imp.data, agora);
     const isZerado = existente && (Number(existente.resultadoLiquido || 0) === 0 && Number(existente.pontos || 0) === 0);
 
-    // O pregão de hoje antes das 18h nunca é bloqueado; pregão anterior com valor zerado por erro de parser anterior também pode ser retificado
-    const estaBloqueado = existente && existente.consolidado && !isHoje && !isZerado;
+    // Só bloqueia se o pregão já tiver sido consolidado por um upload pós-18h (ou histórico oficial auditado)
+    const estaBloqueado = existente && existente.consolidado && !isZerado;
 
     if (existente) {
       if (estaBloqueado) {
@@ -1747,7 +1848,8 @@ window.confirmarImportacaoCsv = function() {
           parecerCoach: existente.parecerCoach || imp.parecerCoach || null,
           analiseEstrategica: existente.analiseEstrategica || imp.analiseEstrategica || '',
           printFile: existente.printFile || imp.printFile || '',
-          consolidado: deveConsolidar
+          consolidado: deveConsolidar,
+          ultimoUploadEm: uploadIso
         });
         abertosAtualizados++;
       }
@@ -1767,7 +1869,8 @@ window.confirmarImportacaoCsv = function() {
         parecerCoach: imp.parecerCoach || null,
         analiseEstrategica: imp.analiseEstrategica || '',
         printFile: imp.printFile || '',
-        consolidado: deveConsolidar
+        consolidado: deveConsolidar,
+        ultimoUploadEm: uploadIso
       });
       novosAdicionados++;
     }
